@@ -75,8 +75,11 @@ class APOD:
     def from_dict(data: dict[Any, Any] | Any) -> APOD:
         if not isinstance(data, dict):
             raise TypeError("data must be of type dict.")
-
         data = cast(dict[Any, Any], data)
+
+        if isinstance(error := data.get("code", None), str) and error == "apod_not_found":
+            raise RuntimeError(f"The APOD for the given date was not found{f"{message}" if (message := data.get("message", None)) else "."}")
+
         date: Any = data.get("date", None)
         post_id: Any = data.get("post_id", None)
         title: Any = data.get("title", None)

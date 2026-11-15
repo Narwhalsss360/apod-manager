@@ -7,7 +7,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-import requests
 from requests import Response, get
 
 from .apod import APOD
@@ -134,7 +133,9 @@ def load_apod(path_or_date: str | Path | datetime) -> APOD:
         path_or_date = path_for(path_or_date)
 
     if not path_or_date.exists():
-        raise FileNotFoundError("the APOD data for the specified date is not downloaded")
+        raise FileNotFoundError(
+            "the APOD data for the specified date is not downloaded"
+        )
 
     return APOD.from_dict(json.loads(read_all(path_or_date)))
 
@@ -164,31 +165,33 @@ def get_single(date: datetime | str | None = None) -> APOD:
     date = APOD.date_as_api_str(date or datetime.now().astimezone())
     if (path := path_for(date)).exists():
         return APOD.from_dict(json.loads(read_all(path)))
-    return persist_apod(
-        APOD.from_dict(requests.get(f"{APOD.API_ENDPOINT}/{date}").json())
-    )
+
+    response: Response = get(f"{APOD.API_ENDPOINT}/{date}")
+    response.raise_for_status()
+    return persist_apod(APOD.from_dict(response.json()))
 
 
 def get_range(date_from: datetime | str, date_to: datetime | str) -> list[APOD]:
     date_from = APOD.date_as_api_str(date_from)
     date_to = APOD.date_as_api_str(date_to)
-    received = requests.get(
-        APOD.API_ENDPOINT, {"date_from": date_from, "date_to": date_to}
-    ).json()
+    response: Response = get(
+        APOD.API_ENDPOINT, params={"date_from": date_from, "date_to": date_to}
+    )
+    response.raise_for_status()
 
-    if not isinstance(received, list):
+    if not isinstance(response, list):
         raise APODManagerError(
-            f"Unknown response received, expected a list, received: {received!r}"
+            f"Unknown response received, expected a list, received: {response!r}"
         )
-    received = cast(list[Any], received)
+    response_data: list[Any] = cast(list[Any], response.json())
 
-    if any(not isinstance(x, dict) for x in received):
+    if any(not isinstance(x, dict) for x in response_data):
         raise APODManagerError(
-            f"Unknown response received, expected a list of dict, received: {received!r}"
+            f"Unknown response received, expected a list of dict, received: {response_data!r}"
         )
-    received = cast(list[dict[Any, Any]], received)
+    response_data = cast(list[dict[Any, Any]], response_data)
 
-    return persist_apods([APOD.from_dict(data) for data in received])
+    return persist_apods([APOD.from_dict(data) for data in response_data])
 
 
 __all__ = [

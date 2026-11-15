@@ -1,15 +1,15 @@
 from datetime import datetime, timedelta
 from pathlib import Path
 from re import DOTALL, IGNORECASE, findall
-from sys import argv
+from sys import argv, exit, stderr
 from typing import Any, cast
 
 import dateutil
 import npycli
 from npycli import (
     CLI,
+    CLIError,
     Command,
-    CommandParameter,
     EmptyEntriesError,
     ParsingError,
 )
@@ -18,7 +18,13 @@ from npycli.ansi.const.sgr import (
     DEFAULT_RENDITION,
 )
 from npycli.ansi.sequences import OSC, SGR, ST
-from npycli.command import cmd
+from npycli.errors import causes
+from npycli.middlewares.cli_error_printer import (
+    full_cli_error_string,
+    use_cli_error_printer,
+)
+from npycli.middlewares.global_help import use_global_help_flag
+from npycli.middlewares.help_cmd import create_help_command
 
 from . import APOD, manager
 from .errors import APODManagerError, ConfigurationError
@@ -125,68 +131,17 @@ def set_bg(date: datetime | None = None) -> str:
     return f"Using {media_path} as background"
 
 
-@cli.cmd(
-    name="help",
-    help=(
-        "<...>: Positional or Keyword\n"
-        "<*...>: Variable Positional\n"
-        "<**...>: Variable Keyword\n"
-        "/: Positional / Keyword Only Delimiter\n"
-        "<: ...>: Type\n"
-        "<: = ...>: Default Value\n"
-        "[...]: Boolean Flag (Keyword only, no value needed)\n"
-    ),
-)
-def help_cmd(
-    command_name: str | None = None,
-    parameter_name: str | None = None,
-    /,
-    extended: bool = False,
-) -> str:
-    if extended:
-        command_help, parameter_help = (
-            npycli.abc.Command.extended_command_help,
-            CommandParameter.extended_parameter_help,
-        )
-    else:
-        command_help, parameter_help = (
-            npycli.abc.Command.basic_command_help,
-            CommandParameter.basic_parameter_help,
-        )
-
-    if command_name is None:
-        out: str = ""
-        for i, command in enumerate(cli.commands):
-            out += f"{command_help(command)}"
-            if i != len(cli.commands) - 1:
-                out += "\n"
-        return out
-
-    if (command := cli.get_command(command_name)) is None:
-        return f"{command_name} is not a command."
-
-    if parameter_name is not None:
-        if (
-            parameter := next(
-                filter(lambda p: parameter_name in p.names, command.parameters), None
-            )
-        ) is None:
-            return f"'{parameter_name}' is not a parameter"
-        return parameter_help(parameter)
-
-    return command_help(command)
-
-
 @cli.retvals()
 def retvals(command: npycli.abc.Command, retval: Any) -> None:
     if isinstance(retval, list):
         for item in cast(list[Any], retval):
             retvals(command, item)
-    else:
-        print(retval)
+        return
+
+    print(retval)
 
 
-def main() -> None:
+def main() -> int:
     cli.add_command(
         Command.create(
             manager.generate_default_configuration,
@@ -206,16 +161,47 @@ def main() -> None:
             manager.get_range, name="get-range", help="Fetch/Load a date range of APODs"
         )
     )
+    use_cli_error_printer(
+        use_global_help_flag(
+            cli,
+            create_help_command(
+                cli, "Unofficial NASA Astronomy Picture of the Day Manager\n", "help"
+            ),
+        ),
+        raise_on=(EmptyEntriesError,),
+        cli_error_return_value=lambda context, command, error: error,
+    )
 
+    return_value: Any = None
     try:
-        cli.exec(argv[1:])
+        return_value: Any = cli.exec(argv[1:])
     except EmptyEntriesError:
-        retvals(cmd(help_cmd), help_cmd())
+        print("Try `help` or `--help`")
+    except CLIError as err:
+        print(
+            full_cli_error_string(
+                cli,
+                err,
+                tuple(
+                    cause
+                    for cause in causes(err, False)
+                    if isinstance(cause, (CLIError, ParsingError))
+                ),
+                ansi=True,
+            )
+        )
+        return 1
     except KeyboardInterrupt:
-        return
+        print("^C", file=stderr)
     except (APODManagerError, ConfigurationError) as error:
-        print(error)
+        print(error, file=stderr)
+        return 1
+
+    if isinstance(return_value, Exception):
+        return 1
+
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    exit(main())
