@@ -2,14 +2,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from re import DOTALL, IGNORECASE, findall
 from sys import argv, exit, stderr
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 import dateutil
 import npycli
 from npycli import (
     CLI,
+    Alias,
     CLIError,
     Command,
+    CommandParameterParser,
     EmptyEntriesError,
     ParsingError,
 )
@@ -22,6 +24,12 @@ from npycli.errors import causes
 from npycli.middlewares.cli_error_printer import (
     full_cli_error_string,
     use_cli_error_printer,
+)
+from npycli.middlewares.default_command import (
+    use_default_on_empty_command_execution_info,
+)
+from npycli.middlewares.flag_before_name import (
+    use_flag_before_name_command_execution_info,
 )
 from npycli.middlewares.global_help import use_global_help_flag
 from npycli.middlewares.help_cmd import create_help_command
@@ -46,7 +54,7 @@ def datetime_parser(s: str) -> datetime:
         raise ParsingError(s, *error.args) from error
 
 
-cli = CLI(parsers={datetime: datetime_parser})
+cli = CLI("apod-manager", parser=CommandParameterParser(parsers={datetime: datetime_parser}))
 
 
 @cli.cmd(name="list", help="List all stored apods")
@@ -86,7 +94,9 @@ def fmt_explanation(explanation: str) -> str:
     name="details",
     help="Show details of a specific apod. For today's, use `today` as date",
 )
-def details(date: datetime | None = None, *_, no_ansi: bool = False) -> str:
+def details(
+    date: datetime | None = None, *, no_ansi: Annotated[bool, Alias("r")] = False
+) -> str:
     date = date or datetime.now().astimezone()
     path: Path = manager.path_for(date)
     if not path.exists():
@@ -141,37 +151,40 @@ def retvals(command: npycli.abc.Command, retval: Any) -> None:
     print(retval)
 
 
-def main() -> int:
-    cli.add_command(
-        Command.create(
-            manager.generate_default_configuration,
-            name="make-configuration",
-            help="Generate default configuration",
-        )
+cli.add_command(
+    Command.create(
+        manager.generate_default_configuration,
+        name="make-configuration",
+        help="Generate default configuration",
     )
-    cli.add_command(
-        Command.create(
-            manager.get_single,
-            names=("get-single", "get"),
-            help="Fetch/Load a single APOD, For today's use `today` as date",
-        )
+)
+cli.add_command(
+    Command.create(
+        manager.get_single,
+        names=("get-single", "get"),
+        help="Fetch/Load a single APOD, For today's use `today` as date",
     )
-    cli.add_command(
-        Command.create(
-            manager.get_range, name="get-range", help="Fetch/Load a date range of APODs"
-        )
+)
+cli.add_command(
+    Command.create(
+        manager.get_range, name="get-range", help="Fetch/Load a date range of APODs"
     )
-    use_cli_error_printer(
-        use_global_help_flag(
-            cli,
-            create_help_command(
-                cli, "Unofficial NASA Astronomy Picture of the Day Manager\n", "help"
-            ),
+)
+use_flag_before_name_command_execution_info(cli)
+use_cli_error_printer(
+    use_global_help_flag(
+        cli,
+        create_help_command(
+            cli, "Unofficial NASA Astronomy Picture of the Day Manager\n", "help"
         ),
-        raise_on=(EmptyEntriesError,),
-        cli_error_return_value=lambda context, command, error: error,
-    )
+    ),
+    raise_on=(EmptyEntriesError,),
+    cli_error_return_value=lambda context, command, error: error,
+)
+use_default_on_empty_command_execution_info(cli, "help")
 
+
+def main() -> int:
     return_value: Any = None
     try:
         return_value: Any = cli.exec(argv[1:])

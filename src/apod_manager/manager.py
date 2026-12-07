@@ -70,6 +70,10 @@ def __ensure_loaded__() -> None:
 
 
 def generate_default_configuration() -> Path:
+    if DEFAULT_CONFIGURATION_PATH.exists():
+        raise ConfigurationError(
+            f"Cannot generate configuration, file @ {DEFAULT_CONFIGURATION_PATH} exists."
+        )
     if not DEFAULT_CONFIGURATION_PATH.parent.exists():
         DEFAULT_CONFIGURATION_PATH.parent.mkdir()
     with open(DEFAULT_CONFIGURATION_PATH, "w", encoding="utf-8") as configuration_file:
